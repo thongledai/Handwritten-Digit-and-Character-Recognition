@@ -8,7 +8,7 @@ class Net(nn.Module):
         self.conv2 = nn.Conv2d(32, 64, 3, 1, 1)
         self.pool = nn.MaxPool2d(2, 2)
         self.fc1 = nn.Linear(3136, 128)
-        self.fc2 = nn.Linear(128, 36)
+        self.fc2 = nn.Linear(128, 47)
 
     def forward(self, x):
         x = F.relu(self.conv1(x))
