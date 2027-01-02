@@ -1,131 +1,160 @@
-"""Đọc MNIST gốc, tóm tắt hai tập dữ liệu và chọn ảnh minh họa."""
+"""Tải và khảo sát hai tập chính thức của EMNIST Balanced."""
 
+import argparse
+from pathlib import Path
 from typing import TypedDict
 
 import numpy as np
-from numpy.typing import NDArray
+import torch
+from torchvision.datasets import EMNIST
 
 from src.config import (
+    CLASS_NAMES,
+    DATASET_NAME,
+    IMAGE_CHANNELS,
     IMAGE_HEIGHT,
     IMAGE_WIDTH,
     NUM_CLASSES,
-    PROJECT_ROOT,
     RANDOM_SEED,
-    SAMPLE_FIGURE,
+    RAW_DATA_DIR,
+    RESULTS_DIR,
 )
 
-UInt8Array = NDArray[np.uint8]
-Split = tuple[UInt8Array, UInt8Array]
-Dataset = tuple[Split, Split]
+Dataset = tuple[EMNIST, EMNIST]
 
 
 class DatasetInfo(TypedDict):
-    """Thông tin mô tả tính trực tiếp từ ảnh và nhãn của cả hai tập."""
+    """Thống kê từ các tensor gốc, trước khi tách Validation."""
 
-    train_images_shape: tuple[int, ...]
-    train_labels_shape: tuple[int, ...]
-    test_images_shape: tuple[int, ...]
-    test_labels_shape: tuple[int, ...]
     train_count: int
     test_count: int
     total_images: int
     image_size: tuple[int, ...]
+    channels: int
     dtype: str
     pixel_min: int
     pixel_max: int
     num_classes: int
-    labels: list[int]
+    train_counts: list[int]
+    test_counts: list[int]
 
 
-def load_mnist() -> Dataset:
-    """Đọc (ảnh, nhãn) của Train và Test qua bộ nhớ đệm mặc định của Keras."""
-    from tensorflow.keras.datasets import mnist
+def _class_counts(images: torch.Tensor, labels: torch.Tensor) -> list[int]:
+    """Kiểm tra ảnh và nhãn, trả số mẫu theo đúng thứ tự nhãn."""
+    if images.ndim != 3 or images.shape[1:] != (IMAGE_HEIGHT, IMAGE_WIDTH):
+        raise ValueError("Kích thước ảnh EMNIST phải là (N, 28, 28).")
+    if images.dtype != torch.uint8 or not len(images):
+        raise ValueError("Cần tập ảnh uint8 không rỗng.")
+    if labels.shape != (len(images),) or labels.dtype != torch.long:
+        raise ValueError("Mỗi ảnh phải có đúng một nhãn torch.long.")
+    if labels.min() < 0 or labels.max() >= NUM_CLASSES:
+        raise ValueError(f"Nhãn nằm ngoài khoảng 0–{NUM_CLASSES - 1}.")
+    counts = torch.bincount(labels, minlength=NUM_CLASSES).tolist()
+    if 0 in counts:
+        raise ValueError(f"Thiếu mẫu cho nhãn {counts.index(0)}.")
+    return counts
 
+
+def _official_counts(dataset: Dataset) -> tuple[list[int], list[int]]:
+    """Phát hiện cả trường hợp mất một cặp ảnh và nhãn trong tệp gốc."""
+    train, test = dataset
+    train_counts = _class_counts(train.data, train.targets)
+    test_counts = _class_counts(test.data, test.targets)
+    if train_counts != [2400] * NUM_CLASSES:
+        raise ValueError("Train gốc phải có 2400 ảnh cho mỗi lớp.")
+    if test_counts != [400] * NUM_CLASSES:
+        raise ValueError("Test gốc phải có 400 ảnh cho mỗi lớp.")
+    return train_counts, test_counts
+
+
+def load_emnist(root: str | Path = RAW_DATA_DIR) -> Dataset:
+    """Tải một lần vào bộ nhớ đệm của Torchvision và kiểm tra đủ mẫu."""
     try:
-        return mnist.load_data()
+        train = EMNIST(root=root, split="balanced", train=True, download=True)
+        test = EMNIST(root=root, split="balanced", train=False, download=True)
     except Exception as exc:
-        # Keras có thể bọc lỗi mạng trong Exception thay vì OSError.
+        # Torchvision có thể báo lỗi mạng, giải nén hoặc đọc tệp IDX hỏng.
         raise RuntimeError(
-            "Không thể tải hoặc đọc MNIST. Hãy kiểm tra Internet, quyền "
-            f"ghi và tệp mnist.npz trong bộ nhớ đệm của Keras. Lỗi: {exc}"
+            f"Không thể tải hoặc đọc {DATASET_NAME}. Kiểm tra Internet, dung lượng "
+            f"đĩa, quyền ghi và dữ liệu trong {root}. Chi tiết: {exc}"
         ) from exc
+    _official_counts((train, test))
+    return train, test
 
 
 def get_dataset_info(dataset: Dataset | None = None) -> DatasetInfo:
-    """Thống kê MNIST, dùng lại dữ liệu đã tải nếu được truyền vào."""
-    (x_train, y_train), (x_test, y_test) = (
-        load_mnist() if dataset is None else dataset
-    )
-    labels = np.union1d(y_train, y_test).tolist()
+    """Tính thống kê mô tả, không dùng thống kê Test để chuẩn hóa."""
+    train, test = load_emnist() if dataset is None else dataset
+    train_counts, test_counts = _official_counts((train, test))
     return DatasetInfo(
-        train_images_shape=x_train.shape,
-        train_labels_shape=y_train.shape,
-        test_images_shape=x_test.shape,
-        test_labels_shape=y_test.shape,
-        train_count=len(x_train),
-        test_count=len(x_test),
-        total_images=len(x_train) + len(x_test),
-        image_size=x_train.shape[1:],
-        dtype=str(x_train.dtype),
-        pixel_min=int(min(x_train.min(), x_test.min())),
-        pixel_max=int(max(x_train.max(), x_test.max())),
-        num_classes=len(labels),
-        labels=labels,
+        train_count=len(train),
+        test_count=len(test),
+        total_images=len(train) + len(test),
+        image_size=tuple(train.data.shape[1:]),
+        channels=IMAGE_CHANNELS,
+        dtype=str(train.data.dtype),
+        pixel_min=min(int(train.data.min()), int(test.data.min())),
+        pixel_max=max(int(train.data.max()), int(test.data.max())),
+        num_classes=len(train_counts),
+        train_counts=train_counts,
+        test_counts=test_counts,
     )
 
 
 def print_dataset_info(info: DatasetInfo | None = None) -> None:
-    """In kích thước mảng, số lượng mẫu, miền giá trị và danh sách nhãn."""
+    """In thông tin toàn bộ dữ liệu và từng lớp ra terminal."""
     if info is None:
         info = get_dataset_info()
-    print(f"Training images: {info['train_images_shape']}")
-    print(f"Training labels: {info['train_labels_shape']}")
-    print(f"Testing images: {info['test_images_shape']}")
-    print(f"Testing labels: {info['test_labels_shape']}")
-    print(f"Total images: {info['total_images']}")
-    print(f"Image size: {info['image_size']}")
-    print(f"Number of classes: {info['num_classes']}")
-    print(f"Labels: {info['labels']}")
-    print(f"Pixel range: {info['pixel_min']}-{info['pixel_max']}")
-    print(f"Data type: {info['dtype']}")
+    print(f"{DATASET_NAME} | {info['num_classes']} lớp | {info['total_images']} ảnh")
+    print(f"Train gốc {info['train_count']} | Test {info['test_count']}")
+    print(
+        f"Ảnh {info['image_size']} | {info['channels']} kênh | {info['dtype']} "
+        f"| Pixel [{info['pixel_min']}, {info['pixel_max']}]"
+    )
+    print("Nhãn  Ký tự   Train    Test    Tổng")
+    for label, char in enumerate(CLASS_NAMES):
+        train = info["train_counts"][label]
+        test = info["test_counts"][label]
+        print(f"{label:4} {char:>6} {train:7} {test:7} {train + test:7}")
 
 
 def get_sample_per_class(
-    images: UInt8Array, labels: UInt8Array, seed: int = RANDOM_SEED
-) -> dict[int, UInt8Array]:
-    """Chọn ngẫu nhiên một ảnh gốc cho mỗi nhãn theo thứ tự từ 0 đến 9."""
-    if images.ndim != 3 or images.shape[1:] != (IMAGE_HEIGHT, IMAGE_WIDTH):
-        raise ValueError("Kích thước ảnh không phù hợp với MNIST.")
-    if labels.shape != (len(images),):
-        raise ValueError("Mỗi ảnh phải có đúng một nhãn.")
-
+    images: torch.Tensor, labels: torch.Tensor, seed: int = RANDOM_SEED
+) -> dict[int, torch.Tensor]:
+    """Chọn ngẫu nhiên một ảnh thô cho mỗi nhãn, tái lập theo seed."""
+    _class_counts(images, labels)
     rng = np.random.default_rng(seed)
-    samples = {}
-    for label in range(NUM_CLASSES):
-        indices = np.flatnonzero(labels == label)
-        if not indices.size:
-            raise ValueError(f"Không có ảnh cho nhãn {label}.")
-        samples[label] = images[rng.choice(indices)]
-    return samples
+    targets = labels.numpy()
+    return {
+        label: images[int(rng.choice(np.flatnonzero(targets == label)))]
+        for label in range(NUM_CLASSES)
+    }
 
 
 def main() -> None:
-    """Chạy khảo sát cơ bản và lưu hình ngay cả khi không có màn hình."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    from src.utils.visualization import plot_sample_digits
-
+    """Khảo sát dữ liệu và lưu hình minh họa, tùy chọn xem trực tiếp."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--show", action="store_true", help="Mở từng biểu đồ sau khi lưu.")
+    parser.add_argument("--stats-only", action="store_true", help="Chỉ in thống kê.")
+    args = parser.parse_args()
     try:
-        dataset = load_mnist()
-    except RuntimeError as exc:
+        dataset = load_emnist()
+        info = get_dataset_info(dataset)
+    except (RuntimeError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
+    print_dataset_info(info)
+    if args.stats_only:
+        return
+    if not args.show:
+        import matplotlib
 
-    print_dataset_info(get_dataset_info(dataset))
-    samples = get_sample_per_class(*dataset[0])
-    plot_sample_digits(samples, save_path=SAMPLE_FIGURE, show=False)
-    output = SAMPLE_FIGURE.relative_to(PROJECT_ROOT)
-    print(f"Saved figure: {output.as_posix()}")
+        matplotlib.use("Agg")
+    from src.utils.visualization import plot_dataset
+
+    train, _ = dataset
+    samples = get_sample_per_class(train.data, train.targets)
+    plot_dataset(samples, info, output_dir=RESULTS_DIR, show=args.show)
+    print(f"Đã lưu biểu đồ tại {RESULTS_DIR}")
 
 
 if __name__ == "__main__":

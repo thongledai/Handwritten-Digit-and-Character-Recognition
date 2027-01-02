@@ -1,4 +1,6 @@
-# Python 3.11 - khảo sát dữ liệu MNIST
+# Python 3.11 - EMNIST Balanced
+torch==2.9.1
+torchvision==0.24.1
 numpy==2.2.6
 opencv-python==4.12.0.88
 matplotlib==3.10.7
@@ -6,8 +8,6 @@ seaborn==0.13.2
 pandas==2.3.3
 scikit-learn==1.7.2
 scikit-image==0.25.2
-tensorflow==2.20.0
-keras==3.12.0
 
 # Chạy báo cáo và kiểm thử
 notebook==7.4.7

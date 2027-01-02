@@ -5,14 +5,25 @@ venv/
 
 # Bộ nhớ đệm của Python và các công cụ phát triển
 __pycache__/
-*.pyc
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 .ipynb_checkpoints/
 .pytest_cache/
 
 # Dữ liệu và trọng số mô hình
-/data/raw/
-/data/processed/
-/data/custom/
+/data/
+/results/
+/checkpoints/
+/runs/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.csv
 *.npz
 *.npy
 *.h5
